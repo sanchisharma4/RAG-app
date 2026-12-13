@@ -1,6 +1,8 @@
-import io, json, math, os, sqlite3
+import io, json, math, os, re, sqlite3
+from pathlib import Path
 import httpx
 from fastapi import FastAPI, Header, HTTPException, Request, Depends
+from fastapi.responses import FileResponse
 from pydantic import BaseModel
 from pypdf import PdfReader
 
@@ -60,11 +62,17 @@ def chat(m: Msg):
         store("chat note", rest.strip())
         answer, sources = "Saved.", []
     else:
+        about = [r[0] for r in db().execute("SELECT text FROM chunks WHERE source='about me' ORDER BY id DESC LIMIT 30")]
+        if re.match(r"(my \w+( \w+)? (is|are)|i am|i'm|i like|i love|i study|i live|i work|i prefer)\b", text, re.I) \
+                and "?" not in text and text not in about:
+            store("about me", text)
+            about.insert(0, text)
         hits = search(text)
         context = "\n\n".join(f"[{s}] {t}" for s, t, _ in hits)
         past = db().execute("SELECT role,content FROM history ORDER BY id DESC LIMIT 6").fetchall()[::-1]
         system = ("Answer using the saved context when it is relevant. If the answer is not in it, "
-                  "say so, then answer from general knowledge.\n\nContext:\n" + context)
+                  "say so, then answer from general knowledge.\n\nThings the user said about themselves:\n"
+                  + "\n".join(about) + "\n\nContext:\n" + context)
         msgs = [{"role": "system", "content": system}]
         msgs += [{"role": r, "content": c} for r, c in past]
         msgs.append({"role": "user", "content": text})
@@ -97,3 +105,22 @@ def delete(name: str):
 def history():
     rows = db().execute("SELECT role,content FROM history ORDER BY id DESC LIMIT 50").fetchall()[::-1]
     return [{"role": r, "content": c} for r, c in rows]
+
+@app.delete("/history")
+def clear_history():
+    with db() as c:
+        c.execute("DELETE FROM history")
+    return {"ok": True}
+
+APK_DIR = Path(__file__).parent.parent / "android/app/build/outputs/apk/debug"
+
+@app.get("/update")
+def update():
+    meta = APK_DIR / "output-metadata.json"
+    if not meta.exists():
+        raise HTTPException(404, "No APK built yet")
+    return {"version": json.loads(meta.read_text())["elements"][0]["versionCode"]}
+
+@app.get("/update/apk")
+def apk():
+    return FileResponse(APK_DIR / "app-debug.apk", media_type="application/vnd.android.package-archive")

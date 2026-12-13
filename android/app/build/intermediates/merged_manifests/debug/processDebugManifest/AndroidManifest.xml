@@ -21,7 +21,6 @@
         android:debuggable="true"
         android:extractNativeLibs="false"
         android:label="RAG Chat"
-        android:testOnly="true"
         android:theme="@android:style/Theme.Material.Light.NoActionBar" >
         <activity
             android:name="com.vikrant.ragchat.MainActivity"

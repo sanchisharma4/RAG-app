@@ -1,6 +1,8 @@
 package com.vikrant.ragchat
 
+import android.app.DownloadManager
 import android.net.Uri
+import android.os.Environment
 import android.os.Bundle
 import android.provider.OpenableColumns
 import androidx.activity.ComponentActivity
@@ -83,6 +85,27 @@ class MainActivity : ComponentActivity() {
                 busy = false
             }
         }
+        var confirmClear by remember { mutableStateOf(false) }
+        var update by remember { mutableStateOf<Int?>(null) }
+        LaunchedEffect(Unit) {
+            try {
+                val latest = JSONObject(call("GET", "/update")).getInt("version")
+                @Suppress("DEPRECATION")
+                val mine = packageManager.getPackageInfo(packageName, 0).versionCode
+                if (latest > mine) update = latest
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) { }
+        }
+        fun download(version: Int) = run {
+            val req = DownloadManager.Request(Uri.parse(prefs.getString("url", "")!!.trim().trimEnd('/') + "/update/apk"))
+                .addRequestHeader("x-api-key", prefs.getString("key", ""))
+                .setMimeType("application/vnd.android.package-archive")
+                .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
+                .setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, "ragchat-$version.apk")
+            getSystemService(DownloadManager::class.java).enqueue(req)
+            lines.add(Line(false, "Downloading update. When it finishes, tap the notification to install."))
+        }
+
         fun loadHistory() = run {
             val a = JSONArray(call("GET", "/history"))
             lines.clear()
@@ -106,6 +129,10 @@ class MainActivity : ComponentActivity() {
         Column(Modifier.fillMaxSize().safeDrawingPadding().padding(12.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("RAG Chat", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
+                update?.let { v -> Button(enabled = !busy, onClick = { download(v) }) { Text("Update") } }
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                TextButton(enabled = !busy, onClick = { confirmClear = true }) { Text("Clear chat") }
                 TextButton(enabled = !busy, onClick = { picker.launch("*/*") }) { Text("Upload") }
                 TextButton(enabled = !busy, onClick = {
                     run { val a = JSONArray(call("GET", "/sources")); files = List(a.length()) { a.getString(it) } }
@@ -138,6 +165,18 @@ class MainActivity : ComponentActivity() {
                     }
                 }) { Text("Send") }
             }
+        }
+
+        if (confirmClear) {
+            AlertDialog(onDismissRequest = { confirmClear = false }, title = { Text("Clear chat?") },
+                text = { Text("Messages are deleted. Saved files, notes and details about you stay.") },
+                confirmButton = {
+                    TextButton(onClick = {
+                        confirmClear = false
+                        run { call("DELETE", "/history"); lines.clear() }
+                    }) { Text("Clear") }
+                },
+                dismissButton = { TextButton(onClick = { confirmClear = false }) { Text("Cancel") } })
         }
 
         if (settings) {

@@ -1,0 +1,4 @@
+#Sun Dec 13 21:43:15 IST 2026
+base.0=C\:\\Users\\Vikrant Arora\\Desktop\\rag-app\\android\\app\\build\\intermediates\\dex\\debugAndroidTest\\mergeProjectDexDebugAndroidTest\\0\\classes.dex
+path.0=0/classes.dex
+renamed.0=classes.dex
