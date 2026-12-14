@@ -9,6 +9,7 @@ from pypdf import PdfReader
 OLLAMA = "http://localhost:11434"
 CHAT_MODEL = os.getenv("CHAT_MODEL", "llama3.2")
 EMBED_MODEL = os.getenv("EMBED_MODEL", "nomic-embed-text")
+MIN_SCORE = float(os.getenv("MIN_SCORE", "0.5"))
 API_KEY = os.environ["API_KEY"]
 
 def db():
@@ -37,6 +38,8 @@ def store(source, text):
         batch = ["search_document: " + p for p in parts[i:i + 32]]
         vecs += ollama("/api/embed", {"model": EMBED_MODEL, "input": batch})["embeddings"]
     with db() as c:
+        if source not in ("chat note", "about me"):  # re-uploading a file replaces it
+            c.execute("DELETE FROM chunks WHERE source=?", (source,))
         c.executemany("INSERT INTO chunks(source,text,vec) VALUES(?,?,?)",
                       [(source, p, json.dumps(v)) for p, v in zip(parts, vecs)])
     return len(parts)
@@ -48,8 +51,11 @@ def cosine(a, b):
 def search(q, k=4):
     qv = ollama("/api/embed", {"model": EMBED_MODEL, "input": "search_query: " + q})["embeddings"][0]
     rows = db().execute("SELECT source,text,vec FROM chunks").fetchall()
-    rows.sort(key=lambda r: cosine(qv, json.loads(r[2])), reverse=True)
-    return rows[:k]
+    scored = sorted(((cosine(qv, json.loads(r[2])), r) for r in rows), key=lambda x: x[0], reverse=True)[:k]
+    print("match scores:", [(round(s, 2), r[0]) for s, r in scored])  # use this to tune MIN_SCORE
+    # broad requests like "summarise my files" match no chunk closely, so don't filter them
+    broad = re.search(r"summar|\b(my|saved|uploaded) (files?|notes?|documents?|pdfs?)\b", q, re.I)
+    return [r for s, r in scored if broad or s >= MIN_SCORE]
 
 class Msg(BaseModel):
     message: str
