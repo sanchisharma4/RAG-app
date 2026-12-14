@@ -1,2 +1,6 @@
 rag.db
 __pycache__/
+android/app/build/
+android/.gradle/
+android/.idea/
+android/local.properties

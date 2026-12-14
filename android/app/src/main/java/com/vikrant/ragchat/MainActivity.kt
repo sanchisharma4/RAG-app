@@ -3,6 +3,12 @@ package com.vikrant.ragchat
 import android.app.DownloadManager
 import android.net.Uri
 import android.os.Environment
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.ui.text.input.KeyboardCapitalization
 import android.os.Bundle
 import android.provider.OpenableColumns
 import androidx.activity.ComponentActivity
@@ -26,7 +32,7 @@ import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
 
-data class Line(val mine: Boolean, val text: String)
+data class Line(val mine: Boolean, val text: String, val error: Boolean = false)
 
 class MainActivity : ComponentActivity() {
     private val prefs by lazy { getSharedPreferences("cfg", MODE_PRIVATE) }
@@ -58,8 +64,15 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+        if (android.os.Build.VERSION.SDK_INT >= 33)
+            requestPermissions(arrayOf("android.permission.POST_NOTIFICATIONS"), 1)
         setContent {
-            MaterialTheme(colorScheme = lightColorScheme(primary = Color(0xFF17605A), primaryContainer = Color(0xFFCDEBE5))) {
+            val colors = if (isSystemInDarkTheme())
+                darkColorScheme(primary = Color(0xFF7FD6C8), primaryContainer = Color(0xFF14524C))
+            else lightColorScheme(primary = Color(0xFF17605A), primaryContainer = Color(0xFFCDEBE5),
+                background = Color(0xFFF6FAF9), surface = Color(0xFFF6FAF9))
+            MaterialTheme(colorScheme = colors) {
                 Surface(Modifier.fillMaxSize()) { Chat() }
             }
         }
@@ -81,7 +94,7 @@ class MainActivity : ComponentActivity() {
             scope.launch {
                 try { block() }
                 catch (e: CancellationException) { throw e }
-                catch (e: Exception) { lines.add(Line(false, e.message ?: "Connection failed")) }
+                catch (e: Exception) { lines.add(Line(false, e.message ?: "Connection failed", true)) }
                 busy = false
             }
         }
@@ -114,6 +127,22 @@ class MainActivity : ComponentActivity() {
             }
         }
 
+        fun send(q: String) {
+            input = ""
+            lines.add(Line(true, q))
+            val reminder = Reminders.handle(this, q)
+            if (reminder != null) {
+                lines.add(Line(false, reminder))
+                return
+            }
+            run {
+                val r = JSONObject(call("POST", "/chat", JSONObject().put("message", q).toString().toByteArray()))
+                val a = r.getJSONArray("sources")
+                val from = if (a.length() > 0) "\n\nSources: " + List(a.length()) { a.getString(it) }.joinToString() else ""
+                lines.add(Line(false, r.getString("answer") + from))
+            }
+        }
+
         LaunchedEffect(Unit) { if (!settings) loadHistory() }
         LaunchedEffect(lines.size) { if (lines.isNotEmpty()) list.animateScrollToItem(lines.lastIndex) }
 
@@ -139,31 +168,46 @@ class MainActivity : ComponentActivity() {
                 }) { Text("Files") }
                 TextButton(onClick = { settings = true }) { Text("Settings") }
             }
-            LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = list, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                items(lines) { line ->
-                    Box(Modifier.fillMaxWidth(), contentAlignment = if (line.mine) Alignment.CenterEnd else Alignment.CenterStart) {
-                        Surface(shape = MaterialTheme.shapes.medium,
-                            color = if (line.mine) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant,
-                            modifier = Modifier.widthIn(max = 300.dp)) { Text(line.text, Modifier.padding(12.dp)) }
+            HorizontalDivider()
+            if (lines.isEmpty() && !busy) {
+                Column(Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.Center,
+                    horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text("Ask about anything you've saved", style = MaterialTheme.typography.titleMedium)
+                    Spacer(Modifier.height(12.dp))
+                    listOf("What do you know about me?", "Summarise my saved files").forEach {
+                        SuggestionChip(onClick = { send(it) }, label = { Text(it) })
+                    }
+                    SuggestionChip(onClick = { input = "save " }, label = { Text("Save a note") })
+                }
+            } else {
+                LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = list,
+                    contentPadding = PaddingValues(vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(lines) { line ->
+                        Box(Modifier.fillMaxWidth(), contentAlignment = if (line.mine) Alignment.CenterEnd else Alignment.CenterStart) {
+                            Surface(shape = RoundedCornerShape(18.dp, 18.dp, if (line.mine) 4.dp else 18.dp, if (line.mine) 18.dp else 4.dp),
+                                color = when {
+                                    line.error -> MaterialTheme.colorScheme.errorContainer
+                                    line.mine -> MaterialTheme.colorScheme.primaryContainer
+                                    else -> MaterialTheme.colorScheme.surfaceVariant
+                                },
+                                modifier = Modifier.widthIn(max = 300.dp)) {
+                                SelectionContainer { Text(line.text, Modifier.padding(14.dp, 10.dp)) }
+                            }
+                        }
                     }
                 }
             }
-            if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+            if (busy) {
+                Text("Working…", style = MaterialTheme.typography.labelMedium)
+                LinearProgressIndicator(Modifier.fillMaxWidth().padding(vertical = 4.dp))
+            }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 OutlinedTextField(input, { input = it }, Modifier.weight(1f), maxLines = 4,
-                    placeholder = { Text("Ask, or type: save <note>") })
+                    shape = RoundedCornerShape(24.dp),
+                    keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
+                    placeholder = { Text("Message") })
                 Spacer(Modifier.width(8.dp))
-                Button(enabled = !busy && input.isNotBlank(), onClick = {
-                    val q = input.trim()
-                    input = ""
-                    lines.add(Line(true, q))
-                    run {
-                        val r = JSONObject(call("POST", "/chat", JSONObject().put("message", q).toString().toByteArray()))
-                        val s = r.getJSONArray("sources")
-                        val from = if (s.length() > 0) "\n\nSources: " + List(s.length()) { s.getString(it) }.joinToString() else ""
-                        lines.add(Line(false, r.getString("answer") + from))
-                    }
-                }) { Text("Send") }
+                Button(enabled = !busy && input.isNotBlank(), onClick = { send(input.trim()) }) { Text("Send") }
             }
         }
 
