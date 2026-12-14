@@ -6,6 +6,14 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel
 from pypdf import PdfReader
 
+# load settings from laptop/.env (a variable already set in the terminal wins)
+ENV = Path(__file__).with_name(".env")
+if ENV.exists():
+    for line in ENV.read_text(encoding="utf-8-sig").splitlines():
+        key, sep, value = line.partition("=")
+        if sep and not key.strip().startswith("#"):
+            os.environ.setdefault(key.strip(), value.strip().strip("\"'"))
+
 OLLAMA = "http://localhost:11434"
 CHAT_MODEL = os.getenv("CHAT_MODEL", "llama3.2")
 EMBED_MODEL = os.getenv("EMBED_MODEL", "nomic-embed-text")

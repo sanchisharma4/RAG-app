@@ -2,11 +2,12 @@
 Phone app -> Render relay -> ngrok -> laptop (backend + Ollama + rag.db)
 
 ## 1. Laptop (PowerShell)
+Put `API_KEY=your-secret` in `laptop/.env` once (same key as on Render and in the app).
+
     ollama pull llama3.2
     ollama pull nomic-embed-text
     cd laptop
     pip install -r requirements.txt
-    $env:API_KEY="make-a-long-random-secret"
     uvicorn backend:app --port 8000
 In a second terminal (use the free dev domain shown in your ngrok dashboard):
     ngrok http --url=YOUR-NAME.ngrok-free.app 8000

@@ -4,3 +4,5 @@ android/app/build/
 android/.gradle/
 android/.idea/
 android/local.properties
+.env
+.kotlin/
